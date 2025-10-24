@@ -3,16 +3,15 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import multer from "multer";
 import { insertCaptionSchema } from "@shared/schema";
-import OpenAI from "openai";
+import { GoogleGenAI } from "@google/genai";
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
 });
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+// Using Gemini AI - following blueprint:javascript_gemini
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Generate caption from image
@@ -26,38 +25,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const base64Image = req.file.buffer.toString("base64");
       const mimeType = req.file.mimetype;
 
-      // Analyze image with GPT-4 Vision
-      const analysisResponse = await openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: "Analyze this image and describe its core aesthetic, emotion, mood, key visual elements, and any activities or subjects visible. Be specific and vivid but concise.",
-              },
-              {
-                type: "image_url",
-                image_url: {
-                  url: `data:${mimeType};base64,${base64Image}`,
-                },
-              },
-            ],
+      // Analyze image with Gemini Vision
+      const analysisContents = [
+        {
+          inlineData: {
+            data: base64Image,
+            mimeType: mimeType,
           },
-        ],
-        max_tokens: 300,
+        },
+        "Analyze this image and describe its core aesthetic, emotion, mood, key visual elements, and any activities or subjects visible. Be specific and vivid but concise.",
+      ];
+
+      const analysisResponse = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: analysisContents,
       });
 
-      const imageAnalysis = analysisResponse.choices[0].message.content;
+      const imageAnalysis = analysisResponse.text;
 
       // Generate Instagram caption
-      const captionResponse = await openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: [
-          {
-            role: "system",
-            content: `You are a creative social media strategist specializing in Instagram content. Create engaging captions that stop the scroll and inspire engagement. 
+      const systemPrompt = `You are a creative social media strategist specializing in Instagram content. Create engaging captions that stop the scroll and inspire engagement. 
 
 Your captions should:
 - Start with a compelling hook (first line that grabs attention)
@@ -71,17 +58,17 @@ Format:
 Caption text here with emojis
 
 ---HASHTAGS---
-#Broad #Tags #Specific #Community (10-15 total hashtags)`,
-          },
-          {
-            role: "user",
-            content: `Based on this image analysis, create an Instagram caption:\n\n${imageAnalysis}`,
-          },
-        ],
-        max_tokens: 400,
+#Broad #Tags #Specific #Community (10-15 total hashtags)`;
+
+      const captionResponse = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        config: {
+          systemInstruction: systemPrompt,
+        },
+        contents: `Based on this image analysis, create an Instagram caption:\n\n${imageAnalysis}`,
       });
 
-      const fullResponse = captionResponse.choices[0].message.content || "";
+      const fullResponse = captionResponse.text || "";
       const [captionText, hashtagsPart] = fullResponse.split("---HASHTAGS---");
 
       res.json({
