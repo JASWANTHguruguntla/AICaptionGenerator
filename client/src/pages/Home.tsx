@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Trash2 } from 'lucide-react';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import ImageUploadZone from '@/components/ImageUploadZone';
@@ -8,44 +9,110 @@ import HistoryCard from '@/components/HistoryCard';
 import LoadingSkeleton from '@/components/LoadingSkeleton';
 import EmptyState from '@/components/EmptyState';
 import ThemeToggle from '@/components/ThemeToggle';
+import { apiRequest, queryClient } from '@/lib/queryClient';
+import type { Caption } from '@shared/schema';
+import { useToast } from '@/hooks/use-toast';
 
 export default function Home() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
   const [generatedCaption, setGeneratedCaption] = useState<string | null>(null);
   const [generatedHashtags, setGeneratedHashtags] = useState<string | null>(null);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [currentCaptionId, setCurrentCaptionId] = useState<string | null>(null);
+  const { toast } = useToast();
 
-  const mockHistory = [
-    {
-      id: '1',
-      imageUrl: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=300&h=300&fit=crop',
-      captionText: "Mountain mornings hit different ⛰️\n\nThe crisp air, the stunning views, and the sense of peace that comes with being above the clouds. This is what living feels like.\n\nTag someone who needs a mountain escape! 🏔️",
-      hashtags: '#MountainLife #NatureLovers #HikingAdventures #MountainViews #OutdoorLife #AdventureTime #NaturePhotography #MountainMorning #GetOutside #ExploreMore',
-      createdAt: new Date(Date.now() - 1000 * 60 * 30),
+  const { data: history = [] } = useQuery<Caption[]>({
+    queryKey: ['/api/captions'],
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append('image', file);
+      
+      const response = await fetch('/api/generate-caption', {
+        method: 'POST',
+        body: formData,
+      });
+      
+      if (!response.ok) {
+        throw new Error('Failed to generate caption');
+      }
+      
+      return response.json();
     },
-    {
-      id: '2',
-      imageUrl: 'https://images.unsplash.com/photo-1540206395-68808572332f?w=300&h=300&fit=crop',
-      captionText: "Coffee and contemplation ☕\n\nStarting the day right with a warm cup and a moment of stillness. Sometimes the best mornings are the quiet ones.\n\nWhat's your go-to morning ritual? Let me know below! 👇",
-      hashtags: '#CoffeeLover #MorningVibes #CoffeeTime #MorningRitual #CoffeeAddict #CozyMorning #SimplePleasures #CoffeeGram #MorningCoffee #CafeLife',
-      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 2),
+    onSuccess: (data) => {
+      setGeneratedCaption(data.caption);
+      setGeneratedHashtags(data.hashtags);
+      setCurrentCaptionId(null);
     },
-    {
-      id: '3',
-      imageUrl: 'https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=300&h=300&fit=crop',
-      captionText: "Lost in the wilderness 🌲\n\nWhere the trees are tall and the worries are small. Nature has a way of putting everything into perspective.\n\nDouble-tap if you're craving a forest escape! 💚",
-      hashtags: '#ForestVibes #NatureEscape #WoodlandWalks #ForestLife #NatureLover #TreeHugger #IntoTheWild #NatureTherapy #ForestBathing #WildernessAdventure',
-      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24),
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to generate caption",
+        variant: "destructive",
+      });
     },
-  ];
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!previewUrl || !generatedCaption || !generatedHashtags) {
+        throw new Error('Missing required data');
+      }
+
+      const res = await apiRequest('POST', '/api/captions', {
+        imageUrl: previewUrl,
+        captionText: generatedCaption,
+        hashtags: generatedHashtags,
+      });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/captions'] });
+      setCurrentCaptionId(data.id);
+      toast({
+        title: "Saved!",
+        description: "Caption saved to history",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to save caption",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest('DELETE', `/api/captions/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/captions'] });
+      if (selectedHistoryId === currentCaptionId) {
+        setSelectedHistoryId(null);
+        setGeneratedCaption(null);
+        setGeneratedHashtags(null);
+        setPreviewUrl(null);
+        setCurrentCaptionId(null);
+      }
+      toast({
+        title: "Deleted",
+        description: "Caption removed from history",
+      });
+    },
+  });
 
   const handleImageSelect = (file: File, url: string) => {
     setSelectedFile(file);
     setPreviewUrl(url);
     setGeneratedCaption(null);
     setGeneratedHashtags(null);
+    setSelectedHistoryId(null);
+    setCurrentCaptionId(null);
   };
 
   const handleClearImage = () => {
@@ -53,43 +120,40 @@ export default function Home() {
     setPreviewUrl(null);
     setGeneratedCaption(null);
     setGeneratedHashtags(null);
+    setSelectedHistoryId(null);
+    setCurrentCaptionId(null);
   };
 
   const handleGenerate = () => {
-    setIsGenerating(true);
-    setTimeout(() => {
-      setGeneratedCaption(
-        "Sunset vibes and golden skies ✨\n\nThere's something magical about watching the day fade into night. The sky painted in hues of orange and pink, each moment more breathtaking than the last. Nature's own masterpiece, right before our eyes.\n\nDouble-tap if sunsets are your favorite! 🌅"
-      );
-      setGeneratedHashtags(
-        '#SunsetLovers #NaturePhotography #GoldenHour #SkyPorn #BeautifulDestinations #TravelGram #Wanderlust #InstaGood #PicOfTheDay #NatureLover #SunsetChaser #EveningVibes'
-      );
-      setIsGenerating(false);
-    }, 2000);
+    if (selectedFile) {
+      generateMutation.mutate(selectedFile);
+    }
   };
 
   const handleRegenerate = () => {
-    setIsGenerating(true);
-    setTimeout(() => {
-      setGeneratedCaption(
-        "Chasing light at golden hour 🌇\n\nWhen the sun dips low and the world glows warm. Every sunset is proof that endings can be beautiful too.\n\nWhat's your favorite time of day? Comment below! 💬"
-      );
-      setGeneratedHashtags(
-        '#GoldenHourMagic #SunsetMagic #NatureGram #SkyLovers #TravelTheWorld #BeautifulSunset #NatureAddict #PhotoOfTheDay #InstaTravel #SunsetPorn'
-      );
-      setIsGenerating(false);
-    }, 2000);
+    if (selectedFile) {
+      generateMutation.mutate(selectedFile);
+    }
   };
 
   const handleSave = () => {
-    console.log('Saving caption...');
+    saveMutation.mutate();
   };
 
-  const handleHistoryClick = (item: typeof mockHistory[0]) => {
+  const handleHistoryClick = (item: Caption) => {
     setSelectedHistoryId(item.id);
     setPreviewUrl(item.imageUrl);
     setGeneratedCaption(item.captionText);
     setGeneratedHashtags(item.hashtags);
+    setCurrentCaptionId(item.id);
+    setSelectedFile(null);
+  };
+
+  const handleDelete = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (confirm('Are you sure you want to delete this caption?')) {
+      deleteMutation.mutate(id);
+    }
   };
 
   return (
@@ -113,7 +177,7 @@ export default function Home() {
               onClear={handleClearImage}
             />
 
-            {previewUrl && !generatedCaption && !isGenerating && (
+            {previewUrl && !generatedCaption && !generateMutation.isPending && (
               <Button
                 onClick={handleGenerate}
                 size="lg"
@@ -125,14 +189,16 @@ export default function Home() {
               </Button>
             )}
 
-            {isGenerating && <LoadingSkeleton />}
+            {generateMutation.isPending && <LoadingSkeleton />}
 
-            {generatedCaption && generatedHashtags && !isGenerating && (
+            {generatedCaption && generatedHashtags && !generateMutation.isPending && (
               <CaptionDisplay
                 caption={generatedCaption}
                 hashtags={generatedHashtags}
                 onRegenerate={handleRegenerate}
                 onSave={handleSave}
+                isRegenerating={generateMutation.isPending}
+                isSaving={saveMutation.isPending}
                 onCaptionEdit={setGeneratedCaption}
                 onHashtagsEdit={setGeneratedHashtags}
               />
@@ -148,18 +214,28 @@ export default function Home() {
           </h2>
         </div>
         <ScrollArea className="flex-1">
-          {mockHistory.length > 0 ? (
+          {history.length > 0 ? (
             <div className="p-4 space-y-3">
-              {mockHistory.map((item) => (
-                <HistoryCard
-                  key={item.id}
-                  id={item.id}
-                  imageUrl={item.imageUrl}
-                  captionText={item.captionText}
-                  createdAt={item.createdAt}
-                  onClick={() => handleHistoryClick(item)}
-                  isSelected={selectedHistoryId === item.id}
-                />
+              {history.map((item) => (
+                <div key={item.id} className="relative group">
+                  <HistoryCard
+                    id={item.id}
+                    imageUrl={item.imageUrl}
+                    captionText={item.captionText}
+                    createdAt={new Date(item.createdAt)}
+                    onClick={() => handleHistoryClick(item)}
+                    isSelected={selectedHistoryId === item.id}
+                  />
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity"
+                    onClick={(e) => handleDelete(item.id, e)}
+                    data-testid={`button-delete-${item.id}`}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
               ))}
             </div>
           ) : (

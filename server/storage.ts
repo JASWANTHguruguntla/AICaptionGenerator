@@ -1,37 +1,43 @@
-import { type User, type InsertUser } from "@shared/schema";
+import { type Caption, type InsertCaption } from "@shared/schema";
 import { randomUUID } from "crypto";
 
-// modify the interface with any CRUD methods
-// you might need
-
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  getCaption(id: string): Promise<Caption | undefined>;
+  getAllCaptions(): Promise<Caption[]>;
+  createCaption(caption: InsertCaption): Promise<Caption>;
+  deleteCaption(id: string): Promise<void>;
 }
 
 export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+  private captions: Map<string, Caption>;
 
   constructor() {
-    this.users = new Map();
+    this.captions = new Map();
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getCaption(id: string): Promise<Caption | undefined> {
+    return this.captions.get(id);
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
+  async getAllCaptions(): Promise<Caption[]> {
+    return Array.from(this.captions.values()).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
     );
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
+  async createCaption(insertCaption: InsertCaption): Promise<Caption> {
     const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+    const caption: Caption = {
+      ...insertCaption,
+      id,
+      createdAt: new Date(),
+    };
+    this.captions.set(id, caption);
+    return caption;
+  }
+
+  async deleteCaption(id: string): Promise<void> {
+    this.captions.delete(id);
   }
 }
 
